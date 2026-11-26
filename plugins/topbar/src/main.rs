@@ -1725,12 +1725,9 @@ unsafe fn force_fg(hw: HWND) {
     winrust_common::fg::force(hw);
 }
 
-/// Switches to a window (Alt+Tab, its button, a preview). The foreground first and only then out of the minimized state, like
-/// Windows' own Alt+Tab: restoring first activated it once without the right to keep it, the foreground went back to the
-/// old window and came again, and a game coming back to fullscreen gave up on that flicker (it stayed black).
-/// A minimized window goes through SwitchToThisWindow, the call Windows' own Alt+Tab makes: it restores and activates in
-/// one step. A game also restores itself when it gets the foreground, and our separate restore then raced with it now and
-/// then (it minimized again and dropped out of fullscreen).
+/// Switches to a window (Alt+Tab, its button, a preview, a menu). A minimized one goes through SwitchToThisWindow, the call
+/// Windows' own Alt+Tab makes: it activates and restores in one step. Restoring first and activating after made a fullscreen
+/// game get the foreground, lose it to the previous window and get it again; it then gave up on fullscreen (stayed black).
 pub(crate) unsafe fn bring(w: HWND) {
     if IsIconic(w) != 0 {
         SwitchToThisWindow(w, 1);
