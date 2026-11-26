@@ -9,6 +9,8 @@ use manifest::{verify, ver};
 const KEY: &str = include_str!("../../update-key.pub");
 pub(crate) const BASE: &str = "https://github.com/Lemxy/WinRust/releases";
 const TASK: &str = "WinRust-update";
+/// The "Installed apps" entry: WinRust can be removed from Windows Settings even when the downloaded exe is gone (#178).
+const ARP: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRust";
 
 fn home() -> PathBuf {
     program_files().join("WinRust")
@@ -74,6 +76,7 @@ pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft(t!("WinRust.exe не заменён", "WinRust.exe was not replaced", ja: "WinRust.exe を置き換えられませんでした", pt: "o WinRust.exe não foi substituído", zh: "未能替换 WinRust.exe"), keep_copy());
     } else {
+        let _ = run("reg", &["delete", ARP, "/f"]);
         let _ = fs::remove_dir_all(home()); // fails harmlessly if this very copy is running
     }
 }
@@ -83,5 +86,14 @@ fn keep_copy() -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
     fs::create_dir_all(home()).map_err(|e| e.to_string())?;
     let same = me.canonicalize().ok().zip(self_exe().canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    if same { Ok(()) } else { put(&me, &self_exe()) }
+    if !same {
+        put(&me, &self_exe())?;
+    }
+    let exe = self_exe().display().to_string();
+    let uninstall = format!("\"{exe}\" rollback --yes");
+    let vals = [("DisplayName", "REG_SZ", "WinRust"), ("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION")), ("Publisher", "REG_SZ", "Lemxy"), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
+    for (name, kind, data) in vals {
+        soft(t!("нет записи в «Установленных приложениях»", "no entry in Installed apps", ja: "インストール済みアプリに登録されませんでした", pt: "sem entrada em Aplicativos instalados", zh: "未添加到“已安装的应用”"), run("reg", &["add", ARP, "/v", name, "/t", kind, "/d", data, "/f"]));
+    }
+    Ok(())
 }
