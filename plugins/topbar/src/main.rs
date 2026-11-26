@@ -66,15 +66,15 @@ fn rr(v: i32) -> i32 {
 }
 /// The bar sits at the top of the screen (tiling) instead of the bottom.
 fn at_top() -> bool {
-    style() == Style::Tiling && !vert()
+    style() == Style::Tiling && !vert() && !dock()
 }
 /// The bar stands on the left or right edge of the screen (its "width" is bar_h(), it spans the screen height).
 fn vert() -> bool {
     i18n::style::side() != i18n::style::Side::Bottom
 }
-/// The floating dock (a pill in the middle of the bottom edge); a side bar is never a dock.
+/// The floating dock (a pill in the middle of the bottom edge), in any theme; a side bar is never a dock.
 fn dock() -> bool {
-    style() == Style::Dock && !vert()
+    i18n::style::dock() && !vert()
 }
 /// Screen x of a side bar's current left edge, slid away by the show/hide animation.
 unsafe fn bar_x() -> i32 {
@@ -100,10 +100,25 @@ fn dock_gap() -> i32 {
 unsafe fn bar_x_w() -> (i32, i32) {
     let cx = GetSystemMetrics(SM_CXSCREEN);
     if dock() {
-        let w = (cx * 3 / 5).max(sc(720)).min(cx);
+        // the chosen width, but never too narrow for what is on it
+        let w = (cx * i18n::style::dock_width() as i32 / 100).max(DOCK_MIN.get()).min(cx - 2 * dock_gap());
         ((cx - w) / 2, w)
     } else {
         (0, cx)
+    }
+}
+/// Widens the dock when its buttons and tray icons no longer fit the chosen width, and narrows it back when they do.
+unsafe fn dock_fit(hwnd: HWND) {
+    if !dock() {
+        return;
+    }
+    let l = layout(0); // apps.0 is then minus the width of everything from the tray icons to the right end
+    let n = BTNS.with_borrow(|b| b.len()) as i32 + LEAD;
+    DOCK_MIN.set(sc(GEAR_X.0 + GEAR_X.1 + 6) + n * (sc(28) + l.gap) + sc(8) - l.apps.0);
+    let mut r: RECT = zeroed();
+    GetWindowRect(hwnd, &mut r);
+    if r.right - r.left != bar_x_w().1 {
+        place(hwnd);
     }
 }
 /// Screen y of the bar's current top edge, slid away by the show/hide animation.
@@ -235,6 +250,7 @@ thread_local! {
     static BAR_T: Cell<u64> = const { Cell::new(0) };
     static DESK_T: Cell<u64> = const { Cell::new(0) }; // last moment the bar had a reason to stay on the desktop
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static DOCK_MIN: Cell<i32> = const { Cell::new(0) }; // the narrowest dock its content fits in, px (dock_fit)
     static OLD_STATE: Cell<usize> = const { Cell::new(ABS_ALWAYSONTOP as usize) };
     static BAT: Cell<(i32, bool)> = const { Cell::new((-1, false)) }; // (percent or -1 = no battery, on AC)
     static VOL: Cell<(i32, bool)> = const { Cell::new((-1, false)) }; // (percent or -1 = unknown, muted)
@@ -750,8 +766,8 @@ unsafe fn place(hwnd: HWND) {
         set_work_area(if vert() { if ab.uEdge == ABE_LEFT { RECT { left: ab.rc.right, top: 0, right: cx, bottom: cy } } else { RECT { left: 0, top: 0, right: ab.rc.left, bottom: cy } } } else if at_top() { RECT { left: 0, top: ab.rc.bottom, right: cx, bottom: cy } } else { RECT { left: 0, top: 0, right: cx, bottom: ab.rc.top } });
     }
     let (x, w) = bar_x_w();
-    // the dock is a pill; the other styles a plain strip
-    SetWindowRgn(hwnd, if dock() { CreateRoundRectRgn(0, 0, w + 1, bar_h() + 1, bar_h(), bar_h()) } else { null_mut() }, 1);
+    // the dock is a pill (square in the square themes); otherwise the bar is a plain strip
+    SetWindowRgn(hwnd, if dock() && !style().square() { CreateRoundRectRgn(0, 0, w + 1, bar_h() + 1, bar_h(), bar_h()) } else { null_mut() }, 1);
     if vert() {
         SetWindowPos(hwnd, HWND_TOPMOST, bar_x(), 0, bar_h(), cy, SWP_NOACTIVATE);
     } else {
@@ -1343,13 +1359,16 @@ fn layout(w: i32) -> Layout {
     let apps = (sys.0 - sc(24) * tray_count() as i32, sys.0);
     let margin = (w - apps.0) + sc(8); // keep the button group centered and clear of both sides
     let n = BTNS.with_borrow(|b| b.len()) as i32 + LEAD; // + the search and Task View slots
-    let bw = (((w - 2 * margin + gap) / n.max(1)) - gap).clamp(sc(16), sc(44 + [-6, 0, 8][i18n::style::bar_size() as usize % 3]));
+    let left = sc(GEAR_X.0 + GEAR_X.1 + 6); // clear of the gear
+    // the dock can be narrow: its buttons may take all the room between the gear and the tray
+    let (lo, hi) = if dock() { (left, apps.0 - sc(8)) } else { (margin, w - margin) };
+    let bw = (((hi - lo + gap) / n.max(1)) - gap).clamp(sc(16), sc(44 + [-6, 0, 8][i18n::style::bar_size() as usize % 3]));
     // centered on search + Start + pins only: opening an unpinned window adds a button on the right instead of shifting Start left
     let fixed = (PINS.with_borrow(|p| p.len()) as i32 + LEAD + 1).min(n);
     // ...but never so far right that the windows' buttons run into the tray: then the whole row shifts left
-    let right_limit = w - margin - (n * (bw + gap) - gap);
+    let right_limit = hi - (n * (bw + gap) - gap);
     let centered = (w - (fixed * (bw + gap) - gap)) / 2;
-    Layout { x0: if i18n::style::align_left() { 0 } else { centered }.min(right_limit).max(sc(GEAR_X.0 + GEAR_X.1 + 6)), bw, gap, apps, sys, clock } // clear of the gear
+    Layout { x0: if i18n::style::align_left() { 0 } else { centered }.min(right_limit).max(left), bw, gap, apps, sys, clock }
 }
 
 unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
@@ -1675,6 +1694,7 @@ thread_local! {
 
 /// Repaints (GDI+, the costly part) only when something shown changed; `tick`: every 10th tick anyway as a safety net.
 unsafe fn repaint_if_changed(hwnd: HWND, tick: bool) {
+    dock_fit(hwnd);
     let (last, quiet) = SIG.get();
     let s = view_sig();
     if s != last || (tick && quiet >= 10) {

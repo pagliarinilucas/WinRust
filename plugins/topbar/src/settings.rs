@@ -12,6 +12,7 @@ pub(crate) unsafe fn style_menu() {
         fly::MItem::new(t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言")).hint(i18n::lang().name()),
         fly::MItem::head(t!("Панель", "Bar", ja: "バー", pt: "Barra", zh: "任务栏")).sep(),
         fly::MItem::new(t!("Положение, размер, поведение", "Position, size, behavior", ja: "位置、サイズ、動作", pt: "Posição, tamanho, comportamento", zh: "位置、大小、行为")).hint("›"),
+        fly::MItem::new(t!("Плавающий док", "Floating dock", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠")).hint("›"),
         fly::MItem::new(t!("Разложить окна плиткой", "Tile the windows", ja: "ウィンドウを並べて表示", pt: "Lado a lado", zh: "平铺窗口")),
         fly::MItem::new(t!("Сбросить всё по умолчанию…", "Reset everything to defaults…", ja: "すべて初期設定に戻す…", pt: "Restaurar tudo ao padrão…", zh: "将所有设置恢复默认…")).danger().sep(),
     ];
@@ -21,8 +22,9 @@ pub(crate) unsafe fn style_menu() {
         3 => templates_page(),
         4 => language_page(),
         6 => bar_page(),
-        7 => tile_windows(),
-        8 => reset_page(),
+        7 => dock_page(),
+        8 => tile_windows(),
+        9 => reset_page(),
         _ => {}
     });
 }
@@ -121,6 +123,35 @@ pub(crate) unsafe fn bar_page() {
         }
         relook(i != 12);
         bar_page();
+    });
+}
+
+/// The floating dock: on or off in any theme, and how much of the screen's width it takes.
+pub(crate) unsafe fn dock_page() {
+    use i18n::style::{self as st, Side};
+    const PCT: [u8; 8] = [30, 40, 50, 60, 70, 80, 90, 100];
+    let mut items = vec![
+        back(),
+        fly::MItem::new(t!("Плавающий док", "Floating dock", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠")).on(dock()).sep(),
+        fly::MItem::head(t!("Ширина", "Width", ja: "幅", pt: "Largura", zh: "宽度")),
+    ];
+    let first = items.len(); // first width row
+    items.extend(PCT.iter().map(|&v| fly::MItem::new(format!("{v} %")).on(dock() && st::dock_width() == v)));
+    gear_page("\u{E90E}", t!("Плавающий док", "Floating dock", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠"), t!("С любой темой, любой ширины", "With any theme, at any width", ja: "どのテーマでも、好きな幅で", pt: "Com qualquer tema, em qualquer largura", zh: "任意主题，任意宽度"), items, move |i| {
+        let on = match i.checked_sub(first).and_then(|k| PCT.get(k)) {
+            Some(&v) => {
+                st::set_dock_width(v);
+                true // picking a width turns the dock on
+            }
+            None if i == 1 => !dock(),
+            None => return style_menu(),
+        };
+        if on {
+            st::set_side(Side::Bottom); // a side bar cannot be a dock
+        }
+        st::set_dock(on);
+        relook(true);
+        dock_page();
     });
 }
 

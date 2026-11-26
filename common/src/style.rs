@@ -88,6 +88,8 @@ pub fn style() -> Style {
 
 /// Switches this process, writes the choice and tells the other WinRust windows to repaint in it.
 pub fn set_style(s: Style) {
+    // the dock stays a dock in whatever theme is picked; its own theme also turns it on
+    write_dock(dock() || s == Style::Dock);
     store(s);
     if let Some(f) = file() {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
@@ -118,6 +120,82 @@ pub fn set_autohide(on: bool) {
     if let Some(f) = autohide_file() {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
         let _ = std::fs::write(f, if on { "1" } else { "0" });
+    }
+}
+
+fn dock_file() -> Option<PathBuf> {
+    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust").join("dock.txt"))
+}
+
+static DOCK: AtomicU8 = AtomicU8::new(2); // 0 off, 1 on, 2 never chosen
+static DOCK_AT: AtomicU64 = AtomicU64::new(0);
+
+fn parse_dock(s: &str) -> u8 {
+    match s.trim() {
+        "0" => 0,
+        "1" => 1,
+        _ => 2,
+    }
+}
+
+/// The bar is a floating dock, in any theme. Until it was chosen (no dock.txt) the dock theme decides, like it did when the
+/// dock was only a theme. Re-read once a second.
+pub fn dock() -> bool {
+    if now_ms().saturating_sub(DOCK_AT.load(Relaxed)) > 1000 {
+        DOCK.store(parse_dock(&dock_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()), Relaxed);
+        DOCK_AT.store(now_ms(), Relaxed);
+    }
+    match DOCK.load(Relaxed) {
+        0 => false,
+        1 => true,
+        _ => style() == Style::Dock,
+    }
+}
+
+fn write_dock(on: bool) {
+    DOCK.store(on as u8, Relaxed);
+    DOCK_AT.store(now_ms(), Relaxed);
+    if let Some(f) = dock_file() {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, if on { "1" } else { "0" });
+    }
+}
+
+/// Turns the floating dock on or off and tells the other WinRust windows (the desktop leaves room for it).
+pub fn set_dock(on: bool) {
+    write_dock(on);
+    unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
+}
+
+fn dock_width_file() -> Option<PathBuf> {
+    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust").join("dock-width.txt"))
+}
+
+/// Width of the dock when nothing was chosen, percent of the screen.
+pub const DOCK_WIDTH: u8 = 60;
+static DOCK_W: AtomicU8 = AtomicU8::new(DOCK_WIDTH);
+static DOCK_W_AT: AtomicU64 = AtomicU64::new(0);
+
+fn parse_dock_width(s: &str) -> u8 {
+    s.trim().parse::<u8>().map_or(DOCK_WIDTH, |v| v.clamp(30, 100))
+}
+
+/// Width of the floating dock, percent of the screen (30..=100). Re-read once a second.
+pub fn dock_width() -> u8 {
+    if now_ms().saturating_sub(DOCK_W_AT.load(Relaxed)) > 1000 {
+        DOCK_W.store(parse_dock_width(&dock_width_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()), Relaxed);
+        DOCK_W_AT.store(now_ms(), Relaxed);
+    }
+    DOCK_W.load(Relaxed)
+}
+
+pub fn set_dock_width(v: u8) {
+    let v = v.clamp(30, 100);
+    DOCK_W.store(v, Relaxed);
+    DOCK_W_AT.store(now_ms(), Relaxed);
+    if let Some(f) = dock_width_file() {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, v.to_string());
     }
 }
 
@@ -445,6 +523,8 @@ pub fn reset_all() {
     set_autohide(false);
     set_align_left(false);
     set_alttab_per_monitor(false);
+    set_dock(false);
+    set_dock_width(DOCK_WIDTH);
     Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
 }
 
@@ -606,6 +686,13 @@ mod tests {
         let mut one = [u32::MAX; 7];
         one[0] = rgb(1, 2, 3);
         assert_eq!(parse_colors("bg=010203\nzz=1;text=GG"), one);
+    }
+
+    #[test]
+    fn dock_settings_parse() {
+        assert_eq!((parse_dock("1\r\n"), parse_dock("0"), parse_dock("")), (1, 0, 2));
+        assert_eq!((parse_dock_width(" 45\r\n"), parse_dock_width("5"), parse_dock_width("200")), (45, 30, 100));
+        assert_eq!((parse_dock_width(""), parse_dock_width("wide")), (DOCK_WIDTH, DOCK_WIDTH));
     }
 
     #[test]

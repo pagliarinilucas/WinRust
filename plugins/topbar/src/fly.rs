@@ -976,7 +976,11 @@ pub fn toggle(k: Kind) {
         let x = if vert() { side_x(w) } else { match k {
             Kind::Start => (sw - w) / 2,
             Kind::Menu => MENU_X.get().min(sw - w - sc(8)).max(sc(8)),
-            _ => sw - w - sc(8),
+            // at the bar's right end, by the clock: the screen's edge, or the dock's own
+            _ => {
+                let (bx, bw) = bar_x_w();
+                (bx + bw - w).min(sw - w - sc(8)).max(sc(8))
+            }
         } };
         let class = wide("topbar_fly");
         let fy = if vert() && k == Kind::Menu { (MENU_X.get() - h / 2).clamp(sc(8), GetSystemMetrics(SM_CYSCREEN) - h - sc(8)) } else { pop_y(h) }; // above the bar (below it at the top of the screen)
