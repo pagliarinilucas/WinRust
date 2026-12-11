@@ -1242,7 +1242,12 @@ pub fn toggle(k: Kind) {
         let (w, h) = (sc(size(k).0), sc(size(k).1));
         let sw = GetSystemMetrics(SM_CXSCREEN);
         let x = if vert() { side_x(w) } else { match k {
-            Kind::Start => if i18n::style::start_left() || i18n::style::align_left() { sc(8) } else { (sw - w) / 2 },
+            // over the bar: the floating dock is narrower than the screen, so Start opens at its left end (or its middle), not the screen's
+            Kind::Start => {
+                let (bx, bw) = bar_x_w();
+                let x = if i18n::style::start_left() || i18n::style::align_left() { bx + sc(8) } else { bx + (bw - w) / 2 };
+                x.min(sw - w - sc(8)).max(sc(8))
+            }
             Kind::Menu => MENU_X.get().min(sw - w - sc(8)).max(sc(8)),
             // at the bar's right end, by the clock: the screen's edge, or the dock's own
             _ => {
